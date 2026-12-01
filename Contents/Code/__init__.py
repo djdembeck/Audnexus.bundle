@@ -19,11 +19,9 @@ except ImportError:
     from urllib.parse import urlparse, urljoin
 from update_tools import (
     POSTER_POLICY_KEEP,
-    POSTER_POLICY_LATEST,
     AlbumUpdateTool,
     ArtistUpdateTool,
     MAX_HISTORY_POSTERS,
-    normalize_poster_policy,
     store_similar_enabled,
 )
 
@@ -38,21 +36,6 @@ log = Logging()
 
 def ValidatePrefs():
     log.debug('ValidatePrefs function call')
-
-
-def sync_persist_flags():
-    """
-        Syncs the persist flags with the normalized poster update policy
-        so a pref change takes effect on the next update.
-    """
-    policy = POSTER_POLICY_KEEP
-    try:
-        policy = Prefs['poster_update_policy']
-    except KeyError:
-        pass
-    use_latest = normalize_poster_policy(policy) == POSTER_POLICY_LATEST
-    AudiobookAlbum.persist_stored_files = use_latest
-    AudiobookArtist.persist_stored_files = use_latest
 
 
 def Start():
@@ -70,7 +53,6 @@ def Start():
         ),
         log_level="info"
     )
-    sync_persist_flags()
 
 
 class AudiobookArtist(Agent.Artist):
@@ -187,7 +169,6 @@ class AudiobookArtist(Agent.Artist):
         # Instantiate update helper
         update_helper = ArtistUpdateTool(
             'authors', force, lang, media, metadata, Prefs, Dict)
-        sync_persist_flags()
 
         if not self.call_item_api(update_helper):
             log.warn('Skipping metadata update: no valid Audnexus response')
@@ -433,7 +414,6 @@ class AudiobookAlbum(Agent.Album):
         # Instantiate update helper
         update_helper = AlbumUpdateTool(
             'books', force, lang, media, metadata, Prefs, Dict)
-        sync_persist_flags()
 
         if not self.call_item_api(update_helper):
             log.warn('Skipping metadata update: no valid Audnexus response')
@@ -622,9 +602,6 @@ class AudiobookAlbum(Agent.Album):
             return None, None
 
         available_urls = []
-        # The cover displayed before this refresh; if its replacement
-        # fails, it is the one key kept so the item does not lose its
-        # only cover.
         prior_displayed_poster = None
         if helper.metadata.posters:
             try:
@@ -644,14 +621,6 @@ class AudiobookAlbum(Agent.Album):
         def append_available(url):
             if url and url not in available_urls:
                 available_urls.append(url)
-        # PR #136 c#4723577963: the thumb's own fetch failed (or was
-        # not attempted) this refresh; tracked separately from cache
-        # availability so a cached thumb whose fetch fails still
-        # counts as a failed replacement.
-        # PR #136 c#4723752657: a missing current image (empty thumb)
-        # also counts as a failed replacement, so the prior displayed
-        # poster is retained.
-        thumb_fetch_failed = not helper.thumb
         for index, url in enumerate(poster_urls):
             fallback = helper.artwork_fallbacks.get(url)
             cached_url = None
@@ -680,25 +649,16 @@ class AudiobookAlbum(Agent.Album):
                                     describe_artwork_url(poster_url)))
                                 set_cached_order(cached_url, index + 1)
                                 append_available(cached_url)
-                                if url == helper.thumb:
-                                    thumb_fetch_failed = True
                     else:
                         set_cached_order(cached_url, index + 1)
                         append_available(cached_url)
-                        if url == helper.thumb:
-                            thumb_fetch_failed = True
                 else:
                     set_cached_order(cached_url, index + 1)
                     append_available(cached_url)
                 continue
             poster_url, data = fetch_poster(url, fallback)
             if data is None:
-                if url == helper.thumb:
-                    thumb_fetch_failed = True
                 continue
-            if url == helper.thumb and poster_url != url:
-                # The thumb's own fetch failed; the fallback rendered.
-                thumb_fetch_failed = True
             if poster_url in available_urls:
                 append_available(poster_url)
                 continue
@@ -710,52 +670,13 @@ class AudiobookAlbum(Agent.Album):
             except Exception:
                 log.error('Failed to fetch poster (%s)' % (
                     describe_artwork_url(poster_url)))
-                if url == helper.thumb:
-                    thumb_fetch_failed = True
 
         if available_urls:
-            if helper.artwork_ok:
-                # Keep the cached fallbacks for this refresh, not every
-                # stored poster, so the poster cap holds on the next one.
-                # Tracks whether the thumb's own fetch failed (or was
-                # not attempted) this refresh, so a cached thumb whose
-                # fetch fails still counts as a failed replacement.
-                replacement_failed = thumb_fetch_failed
-                validate_keys = available_urls
-                if helper.thumb in helper.metadata.posters:
-                    validate_keys.append(helper.thumb)
-                # A failed replacement must not strip the cover the item
-                # was showing; keep only that single prior poster, not
-                # the whole cached collection. A successful refresh
-                # leaves replacement_failed false, so absence from the
-                # history window alone must not pin the stale poster
-                # past the current+10 cap.
-                if (replacement_failed and
-                        prior_displayed_poster and
-                        prior_displayed_poster not in available_urls and
-                        prior_displayed_poster in helper.metadata.posters):
-                    validate_keys.append(prior_displayed_poster)
-            else:
-                # Artwork history is unavailable. Keep existing posters but
-                # put the current cover first.
-                validate_keys = []
-                if helper.thumb in helper.metadata.posters:
-                    validate_keys.append(helper.thumb)
-                for poster_url in helper.metadata.posters:
-                    if poster_url not in validate_keys:
-                        validate_keys.append(poster_url)
-            # The first poster in the ordered collection is the default.
-            helper.metadata.posters.validate_keys(validate_keys)
-            if available_urls:
-                # PR #136 c#4723866934: a missing current image keeps
-                # the prior cover displayed; a failed fetch with a set
-                # thumb promotes the fallback, which is the new cover.
-                sort_first = available_urls[:1]
-                if (not helper.thumb and
-                        prior_displayed_poster and
-                        prior_displayed_poster in helper.metadata.posters):
-                    sort_first = [prior_displayed_poster]
-                helper.metadata.posters.sort_these_keys_first(sort_first)
+            sort_first = available_urls[:1]
+            if (not helper.thumb and prior_displayed_poster and
+                    prior_displayed_poster in helper.metadata.posters):
+                sort_first = [prior_displayed_poster]
+            helper.metadata.posters.sort_these_keys_first(sort_first)
         # Rating.
         helper.set_metadata_rating()
 

@@ -137,17 +137,33 @@ def clear_stored_similar(helper):
         return
     if not isinstance(stored, list):
         return
-    for name in stored:
-        if not isinstance(name, STRING_TYPES):
-            continue
+    if helper.content_type == 'books':
         try:
-            helper.metadata.similar.remove(name)
-        except (AttributeError, ValueError):
+            owned_moods = set()
+            for name in stored:
+                if isinstance(name, STRING_TYPES):
+                    owned_moods.add('Similar: ' + name)
+            if owned_moods:
+                moods = helper.metadata.moods
+                retained = [mood for mood in moods if mood not in owned_moods]
+                if len(retained) != len(moods):
+                    moods.clear()
+                    for mood in retained:
+                        moods.add(mood)
+        except AttributeError:
             pass
-        try:
-            helper.metadata.moods.remove('Similar: ' + name)
-        except (AttributeError, ValueError):
-            pass
+    else:
+        for name in stored:
+            if not isinstance(name, STRING_TYPES):
+                continue
+            try:
+                helper.metadata.similar.remove(name)
+            except (AttributeError, ValueError):
+                pass
+            try:
+                helper.metadata.moods.remove('Similar: ' + name)
+            except (AttributeError, ValueError):
+                pass
 
 
 class UpdateTool:
@@ -707,22 +723,10 @@ class AlbumUpdateTool(UpdateTool):
         # Clears moods if force (refresh) is true.
         store_similar = store_similar_enabled(self.prefs)
         if self.force:
-            tagger.clear_moods(
-                keep_similar=(store_similar and
-                              not self.similar_ok))
+            tagger.clear_moods(keep_similar=True)
             tagger.clear_styles()
-        if not store_similar:
-            # Clear old recommendations before adding other moods so a
-            # normal tag named like one is not removed after it is added.
-            # Harmless on a forced refresh: clear_moods above already
-            # removed all moods when similar moods are disabled.
-            tagger.clear_similar_moods()
-            # PR #136 c#4723866927: drop the ownership record on a
-            # disabled refresh; similar_ok stays false here, so the
-            # record below would never be cleared and a later fallback
-            # refresh would treat a user-added mood as agent-owned.
-            # c#4723964049: runs for forced refreshes too; the force
-            # branch above would otherwise skip this cleanup.
+        if not store_similar or self.similar_ok:
+            # Remove old owned titles before adding current catalog moods.
             clear_stored_similar(self)
 
         # Genres.
@@ -741,8 +745,6 @@ class AlbumUpdateTool(UpdateTool):
         # valid; a failed fetch keeps the agent entries stored before.
         # The clear removes only agent-owned entries via the stored
         # record, so user-added Similar: moods survive the refresh.
-        if self.similar_ok:
-            clear_stored_similar(self)
         if store_similar:
             tagger.add_similar_moods(
                 replace=self.similar_ok)
@@ -1036,11 +1038,7 @@ class TagTool:
         """
         if not self.helper.similar:
             return
-        pre_existing = []
-        for mood in list(self.helper.metadata.moods):
-            if (isinstance(mood, STRING_TYPES) and
-                    mood.startswith('Similar: ')):
-                pre_existing.append(mood[len('Similar: '):])
+        pre_existing = set(list(self.helper.metadata.moods))
         names = []
         for item in self.helper.similar:
             if isinstance(item, dict):
@@ -1050,35 +1048,15 @@ class TagTool:
             if not isinstance(name, STRING_TYPES):
                 continue
             name = name.strip()
-            if name:
+            mood = 'Similar: ' + name
+            if name and mood not in pre_existing:
+                self.helper.metadata.moods.add(mood)
+                pre_existing.add(mood)
                 names.append(name)
-                self.helper.metadata.moods.add('Similar: ' + name)
         if names:
-            # PR #136 c#4723577969: store only the entries this refresh
-            # inserted, so clear_stored_similar cannot remove
-            # pre-existing user entries.
-            stored = []
-            for name in names:
-                if name not in pre_existing:
-                    stored.append(name)
-            # PR #136 c#4723752651: a fallback refresh (replace False)
-            # skips the prior clear, so merge into the existing record
-            # instead of overwriting it to an empty list.
-            store_similar_titles(self.helper, stored, merge=not replace)
-
-    def clear_similar_moods(self):
-        """
-            Removes agent-owned Similar: moods.
-        """
-        keep = []
-        for mood in list(self.helper.metadata.moods):
-            if (isinstance(mood, STRING_TYPES) and
-                    mood.startswith('Similar: ')):
-                continue
-            keep.append(mood)
-        self.helper.metadata.moods.clear()
-        for mood in keep:
-            self.helper.metadata.moods.add(mood)
+            # Only record titles that this refresh inserted. Existing
+            # user moods stay outside the agent's ownership record.
+            store_similar_titles(self.helper, names, merge=not replace)
 
     def add_similar(self):
         """
