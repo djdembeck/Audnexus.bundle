@@ -119,6 +119,7 @@ In Plex Web, open **Settings → Server → Agents**, select **Audnexus Agent**,
 | Append Audnexus tags (topics, awards, moods) as Plex Mood tags (`store_tags_as_moods`) | Off |
 | Append similar books as Similar: Mood tags (`store_similar_as_moods`) | Off |
 | Default cover art | Most recent cover |
+| Poster updates | Keep saved posters |
 | Sort artist by last name | On |
 | Simplify book titles | Off |
 | Logging level | `WARN` |
@@ -126,6 +127,8 @@ In Plex Web, open **Settings → Server → Agents**, select **Audnexus Agent**,
 The available regions are `au`, `ca`, `de`, `es`, `fr`, `in`, `it`, `jp`, `us`, and `uk`. The agent was built for English-based regions. Logging also supports `DEBUG`, `INFO`, and `ERROR`.
 
 When enabled, **Simplify book titles** omits the separate subtitle field. It can also remove a trailing series part such as `, Book 1`, or a trailing `abridged` or `unabridged` marker, with or without parentheses.
+
+The **Audnexus API base URL**, **Append Audnexus tags**, **Append similar books**, **Default cover art**, and **Poster updates** settings apply in the release that includes the artwork update. With **Keep saved posters** selected, Plex keeps posters already saved for matched albums. To fetch historical covers or rerank upstream covers using **Default cover art**, select **Always refresh covers from upstream** and refresh metadata. Existing posters are retained, and Plex may keep a saved or selected cover active.
 
 ### Using a self-hosted or newer API
 
